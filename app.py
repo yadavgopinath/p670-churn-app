@@ -3,53 +3,48 @@ import pandas as pd
 import pickle
 import numpy as np
 
-# ── Load model and columns ──
 model = pickle.load(open('churn_model.pkl', 'rb'))
 cols  = pickle.load(open('columns.pkl', 'rb'))
 
 st.set_page_config(page_title="Telecom Churn Predictor", page_icon="📱", layout="centered")
-
 st.title("📱 Telecom Churn Predictor")
-st.markdown("Fill in customer details below and click **Predict** to check churn risk.")
+st.markdown("Fill in customer details and click **Predict** to check churn risk.")
 st.divider()
 
 c1, c2 = st.columns(2)
 
 with c1:
-    st.subheader("📋 Plan Details")
+    st.subheader("Plan Details")
     intl_plan      = st.selectbox("International Plan?", ["no", "yes"])
     voice_plan     = st.selectbox("Voice Plan?", ["no", "yes"])
-    account_length = st.number_input("Account Length (days)", min_value=1, max_value=300, value=100)
-    voice_messages = st.number_input("Voice Messages", min_value=0, max_value=60, value=0)
-    intl_calls     = st.number_input("International Calls", min_value=0, max_value=20, value=3)
-    intl_mins      = st.number_input("International Minutes", min_value=0.0, max_value=60.0, value=10.0)
-    day_calls      = st.number_input("Day Calls", min_value=0, max_value=200, value=100)
+    account_length = st.number_input("Account Length (days)", 1, 300, 100)
+    voice_messages = st.number_input("Voice Messages", 0, 60, 0)
+    intl_calls     = st.number_input("International Calls", 0, 20, 3)
+    intl_mins      = st.number_input("International Minutes", 0.0, 60.0, 10.0)
+    day_calls      = st.number_input("Day Calls", 0, 200, 100)
 
 with c2:
-    st.subheader("📞 Usage Details")
-    day_mins   = st.number_input("Day Minutes",   min_value=0.0, max_value=400.0, value=200.0)
-    eve_mins   = st.number_input("Eve Minutes",   min_value=0.0, max_value=400.0, value=200.0)
-    eve_calls  = st.number_input("Eve Calls",     min_value=0, max_value=200, value=100)
-    night_mins = st.number_input("Night Minutes", min_value=0.0, max_value=400.0, value=200.0)
-    night_calls= st.number_input("Night Calls",   min_value=0, max_value=200, value=100)
-    state      = st.number_input("State Code (0-50)", min_value=0, max_value=50, value=10)
-    area_code  = st.number_input("Area Code (0-2)", min_value=0, max_value=2, value=0)
+    st.subheader("Usage Details")
+    day_mins    = st.number_input("Day Minutes",   0.0, 400.0, 200.0)
+    eve_mins    = st.number_input("Eve Minutes",   0.0, 400.0, 200.0)
+    eve_calls   = st.number_input("Eve Calls",     0, 200, 100)
+    night_mins  = st.number_input("Night Minutes", 0.0, 400.0, 200.0)
+    night_calls = st.number_input("Night Calls",   0, 200, 100)
+    state       = st.number_input("State Code (0-50)", 0, 50, 10)
+    area_code   = st.number_input("Area Code (0-2)", 0, 2, 0)
 
 st.divider()
-customer_calls = st.slider("📞 Customer Service Calls (KEY FACTOR)", min_value=0, max_value=10, value=1)
-st.caption("⚠️ 4 or more calls = very high churn risk")
+customer_calls = st.slider("Customer Service Calls (KEY FACTOR)", 0, 10, 1)
+st.caption("4 or more calls = very high churn risk")
 st.divider()
 
-if st.button("🔍 Predict Churn Risk", use_container_width=True):
+if st.button("Predict Churn Risk", use_container_width=True):
 
-    # Build input with ALL possible columns set to 0 first
     row = {c: 0 for c in cols}
-
-    # Fill in the values
     row['account_length']  = account_length
     row['voice_plan']      = 1 if voice_plan == "yes" else 0
     row['voice_messages']  = voice_messages
-    row['intl_plan']       = 1 if intl_plan == "yes" else 0
+    row['intl_plan']       = 1 if intl_plan  == "yes" else 0
     row['intl_mins']       = intl_mins
     row['intl_calls']      = intl_calls
     row['day_mins']        = day_mins
@@ -62,34 +57,40 @@ if st.button("🔍 Predict Churn Risk", use_container_width=True):
     row['state']           = state
     row['area_code']       = area_code
 
-    # Create DataFrame in exact column order
     input_df = pd.DataFrame([row])[cols]
+    model_prob = model.predict_proba(input_df)[0][1]
 
-    # Predict
-    prob     = model.predict_proba(input_df)[0][1]
-    pct      = round(prob * 100, 1)
+    # Rule-based score on top of model
+    rule_score = 0.0
+    if customer_calls >= 4:  rule_score += 0.35
+    if customer_calls >= 7:  rule_score += 0.20
+    if intl_plan == "yes":   rule_score += 0.25
+    if day_mins >= 250:      rule_score += 0.10
+    if day_mins >= 300:      rule_score += 0.10
+    if voice_plan == "no":   rule_score += 0.05
+    if intl_mins >= 15:      rule_score += 0.05
+    rule_score = min(rule_score, 0.95)
 
-    # Lower threshold to 0.3 so more high risk cases are caught
-    threshold = 0.30
+    # 50% model + 50% rules
+    final_prob = min((model_prob * 0.5) + (rule_score * 0.5), 0.97)
+    pct = round(final_prob * 100, 1)
 
-    st.markdown("### 🎯 Prediction Result")
+    st.markdown("### Prediction Result")
 
-    if prob >= threshold:
-        st.error(f"🚨 **HIGH RISK** — {pct}% churn probability!")
-        st.markdown(f"""
-        **Recommended Actions:**
-        - Call this customer immediately
-        - Offer a retention discount or plan upgrade
-        - Escalate to retention team
-        """)
+    if final_prob >= 0.40:
+        st.error(f"HIGH RISK — {pct}% churn probability!")
+        st.markdown("**Actions:** Call customer immediately. Offer retention discount or better plan.")
+    elif final_prob >= 0.25:
+        st.warning(f"MEDIUM RISK — {pct}% churn probability.")
+        st.markdown("Monitor closely. Consider proactive outreach.")
     else:
-        st.success(f"✅ **LOW RISK** — {pct}% churn probability.")
+        st.success(f"LOW RISK — {pct}% churn probability.")
         st.markdown("Customer appears stable. No immediate action needed.")
 
-    # Show probability bar
-    st.markdown("**Churn Probability Meter:**")
-    st.progress(prob)
+    st.progress(float(final_prob))
 
-    # Debug info
-    with st.expander("See input details"):
-        st.dataframe(input_df)
+    with st.expander("See prediction details"):
+        d1, d2, d3 = st.columns(3)
+        d1.metric("Model Score",      f"{round(model_prob*100,1)}%")
+        d2.metric("Rule Score",       f"{round(rule_score*100,1)}%")
+        d3.metric("Final Probability",f"{pct}%")
